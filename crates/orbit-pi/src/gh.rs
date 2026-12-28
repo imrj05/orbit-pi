@@ -1387,8 +1387,8 @@ pub fn rerun_failed(cwd: &Path, run_id: u64) -> Result<(), String> {
     run(cwd, &["run", "rerun", &run_id, "--failed"]).map(|_| ())
 }
 
-/// The log of a run's (or one job's) failed steps, cut to its last
-/// `max_bytes`: the end of a CI log is where the failure is.
+/// The log of a run's (or one job's) failed steps, cleaned, and cut to the
+/// last `max_bytes` before the failure.
 pub fn failed_log(
     cwd: &Path,
     run_id: u64,
@@ -1403,7 +1403,19 @@ pub fn failed_log(
         args.push(job);
     }
     args.push("--log-failed");
-    Ok(log_tail(&run(cwd, &args)?, max_bytes))
+    let log = clean_job_log(&run(cwd, &args)?);
+    Ok(log_tail(until_error(&log), max_bytes))
+}
+
+/// `log` up to its last error. GitHub often cannot tell the steps of a job
+/// apart and sends them all, and the clean-up after the failed one would
+/// otherwise take most of the room.
+fn until_error(log: &str) -> &str {
+    let Some(at) = log.rfind("##[error]") else {
+        return log;
+    };
+    let end = log[at..].find('\n').map_or(log.len(), |line| at + line);
+    &log[..end]
 }
 
 /// The last `max_bytes` of `log`, cut at a line start so no line is split,
@@ -1987,19 +1999,19 @@ pub fn job_log(
     failed: bool,
     max_bytes: usize,
 ) -> Result<String, String> {
-    let raw = if failed {
-        failed_log(cwd, run_id, Some(job_id), max_bytes)?
-    } else {
-        let job = job_id.to_string();
-        log_tail(&run(cwd, &["run", "view", "--job", &job, "--log"])?, max_bytes)
-    };
-    Ok(clean_job_log(&raw))
+    if failed {
+        return failed_log(cwd, run_id, Some(job_id), max_bytes);
+    }
+    let job = job_id.to_string();
+    let raw = run(cwd, &["run", "view", "--job", &job, "--log"])?;
+    Ok(log_tail(&clean_job_log(&raw), max_bytes))
 }
 
-/// Strip gh's `job<TAB>step<TAB>` columns and the ISO timestamp GitHub puts
-/// before each line.
+/// Strip gh's `job<TAB>step<TAB>` columns, the ISO timestamp GitHub puts
+/// before each line, and terminal colours.
 pub fn clean_job_log(raw: &str) -> String {
-    raw.lines()
+    without_escapes(raw)
+        .lines()
         .map(|line| {
             let text = line.splitn(3, '\t').nth(2).unwrap_or(line);
             let text = text.trim_start_matches('\u{feff}');
@@ -2016,6 +2028,29 @@ pub fn clean_job_log(raw: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `text` without the sequences that colour or clear a terminal line. gh
+/// spells the escape character out, as `^[`.
+fn without_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['\u{1b}', '^']) {
+        plain.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let sequence = rest.strip_prefix("\u{1b}[").or_else(|| rest.strip_prefix("^[["));
+        let after = sequence.and_then(|sequence| {
+            sequence
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == ';')
+                .strip_prefix(['m', 'K'])
+        });
+        rest = after.unwrap_or_else(|| {
+            plain.push_str(&rest[..1]);
+            &rest[1..]
+        });
+    }
+    plain.push_str(rest);
+    plain
 }
 
 impl GhRun {
@@ -2670,6 +2705,25 @@ mod tests {
         );
         assert_eq!(super::actions_ids("https://ci.example.com/build/9"), None);
         assert_eq!(super::actions_ids(""), None);
+    }
+
+    #[test]
+    fn a_failed_log_ends_at_its_last_error() {
+        let raw = "build\tUNKNOWN STEP\t2026-12-28T05:36:42.2550987Z \u{1b}[1;31merror\u{1b}[0m: no\tsuch\ttype\n\
+                   build\tUNKNOWN STEP\t2026-12-28T05:36:43.2550987Z ##[error]exit code 101.\n\
+                   build\tUNKNOWN STEP\t2026-12-28T05:36:44.2550987Z Cleaning up";
+        let clean = super::clean_job_log(raw);
+        assert_eq!(super::until_error(&clean), "error: no\tsuch\ttype\n##[error]exit code 101.");
+        assert_eq!(super::until_error("no marker\nhere"), "no marker\nhere");
+    }
+
+    #[test]
+    fn colours_go_and_text_that_looks_like_them_stays() {
+        let plain = super::without_escapes("^[[1m^[[91merror^[[0m: \u{1b}[1;31mé\u{1b}[0m\u{1b}[K");
+        assert_eq!(plain, "error: é");
+        for text in ["^[[:alpha:]]+$", "    ^^^^ here", "a ^ b", "^[[1", "\u{1b}"] {
+            assert_eq!(super::without_escapes(text), text);
+        }
     }
 
     #[test]
