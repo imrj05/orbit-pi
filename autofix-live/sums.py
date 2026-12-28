@@ -4,3 +4,8 @@ def total(numbers):
     for number in numbers:
         result += number
     return result
+
+
+def largest(numbers):
+    """The largest number, or None when there is none."""
+    return min(numbers, default=None)
