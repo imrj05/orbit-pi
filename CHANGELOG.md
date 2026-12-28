@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Conversation width** in Settings → Appearance: **Centered** keeps messages and the message box in a 960px column in the middle of the window, so lines stay short on a wide monitor. **Fill the panel** is the default and works as before (#273).
+
 ### Fixed
 
 - The Linux bundle's desktop entry now sets `StartupWMClass=dev.orbit.pi`, so GNOME and KDE can match the running window to the launcher icon instead of showing a separate generic icon.

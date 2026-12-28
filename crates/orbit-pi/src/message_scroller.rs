@@ -23,7 +23,7 @@ use gpui::{
 
 use crate::motion::{Lift, LiftExt};
 use crate::theme::tokens::{ButtonSize, Radius, StyledExt};
-use crate::theme::Theme;
+use crate::theme::{ConversationWidth, Theme};
 use crate::ui::prelude::{button_frame, icon_button_frame, PressedRamp, TipExt, BUTTON_GROUP};
 use crate::ui::style::surface::SurfaceExt;
 
@@ -62,6 +62,8 @@ pub struct MessageScrollerState {
     extent_before_remeasure: Rc<Cell<Option<Pixels>>>,
     /// The row the reader last opened or closed something in, and when.
     last_toggle: Rc<Cell<Option<(usize, Instant)>>>,
+    /// The width setting the rows were last laid out for.
+    conversation_width: Rc<Cell<Option<ConversationWidth>>>,
 }
 
 impl MessageScrollerState {
@@ -88,6 +90,7 @@ impl MessageScrollerState {
             pending_remeasure: Rc::new(RefCell::new(None)),
             extent_before_remeasure: Rc::new(Cell::new(None)),
             last_toggle: Rc::new(Cell::new(None)),
+            conversation_width: Rc::new(Cell::new(None)),
         }
     }
 
@@ -223,6 +226,16 @@ impl MessageScrollerState {
             None => range,
         });
         true
+    }
+
+    /// Lay the rows out for `mode`. The list drops its row heights when its own
+    /// width changes, but this setting rewraps the rows inside a list that
+    /// keeps its width, so rows out of view would hold their old heights.
+    pub fn sync_conversation_width(&self, mode: ConversationWidth) {
+        let previous = self.conversation_width.replace(Some(mode));
+        if previous.is_some_and(|previous| previous != mode) {
+            self.remeasure_items(0..self.item_count());
+        }
     }
 
     /// Tell the list about the rows [`Self::remeasure_items`] recorded.
@@ -793,6 +806,44 @@ mod tests {
             !state.is_following_tail(),
             "a 20px notch moves the reader off the live edge"
         );
+    }
+
+    /// Changing the width setting rewraps rows the list has already measured,
+    /// inside a list that keeps its own width. The reader's row stays put, and
+    /// scrolling into rows above it moves by the wheel's distance rather than
+    /// by the difference between their old and new heights.
+    #[gpui::test]
+    fn a_new_conversation_width_remeasures_rows_out_of_view(cx: &mut gpui::TestAppContext) {
+        let state = MessageScrollerState::new(40);
+        let heights: RowHeights =
+            Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
+        let cx = cx.add_empty_window();
+        let probe = cx.update(|_, cx| {
+            cx.new(|_| TranscriptProbe {
+                state: state.clone(),
+                heights: heights.clone(),
+            })
+        });
+        state.sync_conversation_width(ConversationWidth::Fill);
+        draw_probe(cx, &probe);
+        wheel(cx, 300.);
+        draw_probe(cx, &probe);
+        let first = state.first_visible_index();
+        let reader = Box::leak(format!("probe-row-{}", first + 1).into_boxed_str());
+        let before = cx.debug_bounds(reader).expect("the reader's row");
+
+        for ix in 0..first {
+            heights.borrow_mut().insert(ix, 130.);
+        }
+        state.sync_conversation_width(ConversationWidth::Centered);
+        draw_probe(cx, &probe);
+        let after = cx.debug_bounds(reader).expect("the reader's row");
+        assert_eq!(after.top(), before.top(), "the reader's row did not move");
+
+        wheel(cx, 100.);
+        draw_probe(cx, &probe);
+        let scrolled = cx.debug_bounds(reader).expect("the reader's row");
+        assert_eq!(scrolled.top(), after.top() + px(100.));
     }
 
     /// Guard: after "Jump to latest", scrolling down keeps the reader on the
