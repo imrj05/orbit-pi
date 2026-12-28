@@ -8,4 +8,4 @@ def total(numbers):
 
 def largest(numbers):
     """The largest number, or None when there is none."""
-    return min(numbers, default=None)
+    return max(numbers, default=None)
