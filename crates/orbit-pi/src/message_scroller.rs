@@ -231,10 +231,16 @@ impl MessageScrollerState {
     /// Lay the rows out for `mode`. The list drops its row heights when its own
     /// width changes, but this setting rewraps the rows inside a list that
     /// keeps its width, so rows out of view would hold their old heights.
+    /// The reader keeps their relative place in the row they are on, because a
+    /// long one can end up shorter than how far they had scrolled into it.
+    ///
+    /// Call it from `render`, like [`Self::list_state_for_frame`].
     pub fn sync_conversation_width(&self, mode: ConversationWidth) {
         let previous = self.conversation_width.replace(Some(mode));
         if previous.is_some_and(|previous| previous != mode) {
-            self.remeasure_items(0..self.item_count());
+            // First, since applying it afterwards would pin the old offset.
+            self.apply_pending_remeasure();
+            self.list.remeasure();
         }
     }
 
@@ -844,6 +850,42 @@ mod tests {
         draw_probe(cx, &probe);
         let scrolled = cx.debug_bounds(reader).expect("the reader's row");
         assert_eq!(scrolled.top(), after.top() + px(100.));
+    }
+
+    /// A long reply gets shorter when its lines rewrap in a wider column. The
+    /// reader keeps the same place in it, not the same number of pixels, which
+    /// can be past its new end. A row still waiting to be remeasured (an answer
+    /// streaming below) does not change that.
+    #[gpui::test]
+    fn a_new_conversation_width_keeps_the_place_in_a_long_reply(cx: &mut gpui::TestAppContext) {
+        let state = MessageScrollerState::new(40);
+        let heights: RowHeights =
+            Rc::new(std::cell::RefCell::new(std::collections::HashMap::new()));
+        heights.borrow_mut().insert(10, 2000.);
+        let cx = cx.add_empty_window();
+        let probe = cx.update(|_, cx| {
+            cx.new(|_| TranscriptProbe {
+                state: state.clone(),
+                heights: heights.clone(),
+            })
+        });
+        state.sync_conversation_width(ConversationWidth::Centered);
+        draw_probe(cx, &probe);
+        state.following_tail.set(false);
+        state.list.scroll_to(gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(1500.),
+        });
+        draw_probe(cx, &probe);
+        let before = cx.debug_bounds("probe-row-10").expect("the long reply");
+        assert_eq!(before.top(), px(-1500.));
+
+        heights.borrow_mut().insert(10, 1000.);
+        state.remeasure_items(39..40);
+        state.sync_conversation_width(ConversationWidth::Fill);
+        draw_probe(cx, &probe);
+        let after = cx.debug_bounds("probe-row-10").expect("still the long reply");
+        assert_eq!(after.top(), px(-750.), "three quarters down, as before");
     }
 
     /// Guard: after "Jump to latest", scrolling down keeps the reader on the
