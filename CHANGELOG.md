@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Linux bundle's desktop entry now sets `StartupWMClass=dev.orbit.pi`, so GNOME and KDE can match the running window to the launcher icon instead of showing a separate generic icon.
+
 ## [0.2.34] - 2026-12-26
 
 ### Added
