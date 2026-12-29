@@ -4622,6 +4622,7 @@ dependencies = [
  "include_dir",
  "ksni",
  "libc",
+ "log",
  "lopdf",
  "markdown2pdf",
  "ml-dsa",

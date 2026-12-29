@@ -1388,7 +1388,7 @@ pub fn rerun_failed(cwd: &Path, run_id: u64) -> Result<(), String> {
 }
 
 /// The log of a run's (or one job's) failed steps, cleaned, and cut to the
-/// last `max_bytes` before the failure.
+/// last `max_bytes` before GitHub's clean-up.
 pub fn failed_log(
     cwd: &Path,
     run_id: u64,
@@ -1404,18 +1404,24 @@ pub fn failed_log(
     }
     args.push("--log-failed");
     let log = clean_job_log(&run(cwd, &args)?);
-    Ok(log_tail(until_error(&log), max_bytes))
+    Ok(log_tail(until_cleanup(&log), max_bytes))
 }
 
-/// `log` up to its last error. GitHub often cannot tell the steps of a job
-/// apart and sends them all, and the clean-up after the failed one would
-/// otherwise take most of the room.
-fn until_error(log: &str) -> &str {
-    let Some(at) = log.rfind("##[error]") else {
+/// `log` without GitHub's own clean-up after the last error. GitHub often
+/// cannot tell the steps of a job apart and sends them all, and that would take
+/// most of the room. What else follows an error may explain it, and stays.
+fn until_cleanup(log: &str) -> &str {
+    let Some(error) = log.rfind("##[error]") else {
         return log;
     };
-    let end = log[at..].find('\n').map_or(log.len(), |line| at + line);
-    &log[..end]
+    let mut end = error;
+    for line in log[error..].split_inclusive('\n') {
+        if matches!(line.trim(), "Post job cleanup." | "Cleaning up orphan processes") {
+            return log[..end].trim_end();
+        }
+        end += line.len();
+    }
+    log
 }
 
 /// The last `max_bytes` of `log`, cut at a line start so no line is split,
@@ -2708,13 +2714,20 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_log_ends_at_its_last_error() {
+    fn a_failed_log_ends_at_the_clean_up_after_its_last_error() {
         let raw = "build\tUNKNOWN STEP\t2026-12-28T05:36:42.2550987Z \u{1b}[1;31merror\u{1b}[0m: no\tsuch\ttype\n\
                    build\tUNKNOWN STEP\t2026-12-28T05:36:43.2550987Z ##[error]exit code 101.\n\
-                   build\tUNKNOWN STEP\t2026-12-28T05:36:44.2550987Z Cleaning up";
+                   build\tUNKNOWN STEP\t2026-12-28T05:36:44.2550987Z Post job cleanup.\n\
+                   build\tUNKNOWN STEP\t2026-12-28T05:36:45.2550987Z Cleaning up orphan processes";
         let clean = super::clean_job_log(raw);
-        assert_eq!(super::until_error(&clean), "error: no\tsuch\ttype\n##[error]exit code 101.");
-        assert_eq!(super::until_error("no marker\nhere"), "no marker\nhere");
+        assert_eq!(super::until_cleanup(&clean), "error: no\tsuch\ttype\n##[error]exit code 101.");
+        let details = "##[error]it broke\n  at a.js:1\n  é b.js:2";
+        assert_eq!(super::until_cleanup(details), details, "a summary can come first");
+        let more = format!("{details}\nCleaning up orphan processes\nTerminate orphan process");
+        assert_eq!(super::until_cleanup(&more), details);
+        for kept in ["no marker\nhere", "Post job cleanup.\n##[error]late", "##[error]x\nsaid Post job cleanup. here"] {
+            assert_eq!(super::until_cleanup(kept), kept);
+        }
     }
 
     #[test]

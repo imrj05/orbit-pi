@@ -286,6 +286,55 @@ fn a_fix_that_pushes_nothing_asks_for_you_once(cx: &mut gpui::TestAppContext) {
     assert_eq!(state(&app, cx), Some(State::Clean));
 }
 
+/// The warnings about the fix on screen.
+fn warnings(app: &Entity<OrbitApp>, cx: &mut gpui::VisualTestContext) -> usize {
+    app.read_with(cx, |app, _| {
+        let warnings = app.toasts.items().iter().filter(|toast| toast.kind == ToastKind::Warning);
+        warnings.map(|toast| toast.revision as usize + 1).sum()
+    })
+}
+
+#[gpui::test]
+fn a_fix_that_pushed_nothing_is_remembered_after_a_restart(cx: &mut gpui::TestAppContext) {
+    let fake = FakePi::new();
+    let (app, cx) = open(&fake, cx);
+    turn_on(&app, cx);
+    apply(&app, reading("one", "feat"), cx);
+    finish(&app, cx);
+    // Quit before a push had time to show, so nobody was told.
+    let reopen = |cx: &mut gpui::VisualTestContext| {
+        app.update(cx, |app, cx| {
+            app.auto_fix.reopen();
+            app.tick_auto_fix(cx);
+        });
+        apply(&app, reading("one", "feat"), cx);
+        assert_eq!(state(&app, cx), Some(State::NeedsYou));
+        assert_eq!(warnings(&app, cx), 1, "once, however often Orbit is opened");
+    };
+    reopen(cx);
+    reopen(cx);
+}
+
+#[gpui::test]
+fn a_fix_cut_off_by_quitting_asks_for_you_after_a_while(cx: &mut gpui::TestAppContext) {
+    let fake = FakePi::new();
+    let (app, cx) = open(&fake, cx);
+    turn_on(&app, cx);
+    apply(&app, reading("one", "feat"), cx);
+    app.update(cx, |app, cx| {
+        app.auto_fix.reopen();
+        app.tick_auto_fix(cx);
+    });
+    apply(&app, reading("one", "feat"), cx);
+    assert_eq!(state(&app, cx), Some(State::NoPush), "another Orbit may be at work on it");
+    app.update(cx, |app, _| app.auto_fix.let_it_stand(URL));
+    for _ in 0..2 {
+        apply(&app, reading("one", "feat"), cx);
+        assert_eq!(state(&app, cx), Some(State::NeedsYou));
+        assert_eq!(warnings(&app, cx), 1);
+    }
+}
+
 #[gpui::test]
 fn new_comments_wait_for_one_quiet_reading(cx: &mut gpui::TestAppContext) {
     let fake = FakePi::new();

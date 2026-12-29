@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use super::remote_ui::LocalPi;
 use super::*;
-use crate::auto_fix::{self, Pause, Problem, Settled, Snapshot, Step, Store, Watch};
+use crate::auto_fix::{self, Fate, Pause, Problem, Settled, Snapshot, Step, Store, Watch};
 use crate::gh::{self, GhPull};
 use crate::git::Push;
 use crate::theme::tokens::{DynamicSpacing, IconSize, TextSize};
@@ -84,8 +84,6 @@ struct Check {
     /// When the last fix sent from this window finished, until a push
     /// answers it.
     fixed: Option<Instant>,
-    /// The person knows that fix pushed nothing.
-    told: bool,
     /// Why GitHub could not be read.
     error: Option<String>,
     state: State,
@@ -165,6 +163,19 @@ impl AutoFix {
         check.fixed = check.fixed.and_then(|at| at.checked_sub(PUSH_SHOWS));
     }
 
+    /// As if Orbit had been quit and opened again: only the store is left.
+    #[cfg(all(test, unix))]
+    pub(super) fn reopen(&mut self) {
+        self.checks.clear();
+    }
+
+    /// As if nothing had moved on GitHub for as long as it is waited for.
+    #[cfg(all(test, unix))]
+    pub(super) fn let_it_stand(&mut self, url: &str) {
+        let check = self.checks.get_mut(url).unwrap();
+        check.changed = check.changed.checked_sub(STUCK).unwrap();
+    }
+
     fn watching(&self, url: &str) -> Option<&Watch> {
         self.store
             .pulls
@@ -183,7 +194,6 @@ impl Check {
             clean: None,
             bots: 0,
             fixed: None,
-            told: false,
             error: None,
             state: State::Reading,
         }
@@ -588,14 +598,25 @@ impl OrbitApp {
             Step::Checks { failing } => check.state = State::Checks { failing },
             Step::Comments => check.state = State::Comments,
             Step::NoPush => {
-                // Another Orbit may still be at work on a fix not sent here.
-                if check.fixed.is_some_and(|fixed| fixed.elapsed() >= PUSH_SHOWS) {
-                    check.state = State::NeedsYou;
-                    if !std::mem::replace(&mut check.told, true) {
-                        self.warn_auto_fix(&watch, &tr!("auto_fix.needs_you_reason"), cx);
-                    }
-                } else {
+                let ended = watch.fates(&now).any(|fate| fate != Fate::Running)
+                    && check.fixed.is_none_or(|fixed| fixed.elapsed() >= PUSH_SHOWS);
+                // One not seen to end may be another Orbit's, still at work,
+                // or was cut off when Orbit was quit. After a while, ask.
+                if !ended && !waited {
                     check.state = State::NoPush;
+                    return;
+                }
+                check.state = State::NeedsYou;
+                let news = |fate| fate == Fate::Ended || waited && fate == Fate::Running;
+                if watch.fates(&now).any(news) {
+                    let key = url.to_string();
+                    self.edit_auto_fix(move |store| {
+                        if waited {
+                            store.end(&key);
+                        }
+                        store.tell(&key);
+                    });
+                    self.warn_auto_fix(&watch, &tr!("auto_fix.needs_you_reason"), cx);
                 }
             }
             Step::Clean => {
@@ -854,9 +875,10 @@ impl OrbitApp {
                 if let Some(check) = self.auto_fix.checks.get_mut(url) {
                     check.state = State::Reading;
                     check.fixed = Some(Instant::now());
-                    check.told = false;
                     check.expect_news(AFTER_PUSH);
                 }
+                let key = url.to_string();
+                self.edit_auto_fix(move |store| store.end(&key));
                 cx.notify();
             }
         }

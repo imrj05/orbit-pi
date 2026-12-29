@@ -1091,7 +1091,9 @@ it was turned on in. The rules are pure (`auto_fix.rs`); `app/auto_fix_ui.rs` re
   still meets the limit.
 - **Sent is not solved.** Only a new commit answers a fix (2026-12-28). When the agent finishes
   and none shows within a minute, the state is "Needs you" and the person is told once; the
-  watch stays on, so their own push carries on from there.
+  watch stays on, so their own push carries on from there. Each sent problem keeps its outcome in
+  the file, so a restart or a later fix for the same commit does not lose one. A fix cut off by
+  quitting asks after 30 minutes.
 
 **Rationale:** polling through `gh` needs no server, webhook or token of Orbit's own, and works on
 all three platforms.
@@ -1215,7 +1217,7 @@ Navigation, controls and tool rows use embedded Hugeicons Stroke Rounded SVGs
   switch under the pull request, and failed checks (with the end of their logs), review comments
   and merge conflicts go to the chat's agent as one prompt, on screen, parked or closed. Failures
   wait for the other checks to finish, at most 30 minutes; new comments wait for one reading that
-  finds no more. Logs are cleaned and end at the last error, since GitHub often sends the whole
+  finds no more. Logs are cleaned and end before GitHub's own clean-up, since GitHub often sends the whole
   job. A retry tells the agent so. The state says when the chat waits for an answer, and why GitHub
   could not be read. It ends when the pull request is merged
   or closed. Settings → Privacy → GitHub holds the offer and the review-bot switch. Left out:

@@ -60,13 +60,25 @@ pub struct Watch {
     /// Fixes sent for each [`Problem::repeat_key`] since the pull request was
     /// last clean. Named apart from the plain number older files hold.
     pub repeats: BTreeMap<String, u32>,
-    /// The keys of the last fix, and the commit it was for: if that is still
-    /// the newest one when the agent is done, it pushed nothing.
-    pub sent: BTreeSet<String>,
+    /// The keys of every fix sent for one commit, and that commit: while it is
+    /// the newest one, no push has answered them.
+    pub sent: BTreeMap<String, Fate>,
     pub sent_head: String,
     /// Which try that fix was, for the problem that has had the most.
     pub attempt: u32,
     pub paused: Option<Pause>,
+}
+
+/// How far a sent problem got without a push. Saved, so that quitting Orbit
+/// does not forget one the person has to look at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Fate {
+    /// An agent has it, or had it when Orbit was quit.
+    Running,
+    /// The agent finished.
+    Ended,
+    /// And the person was told.
+    Told,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,8 +117,12 @@ impl Store {
             *count += 1;
             watch.attempt = watch.attempt.max(*count);
         }
-        watch.sent = keys;
-        watch.sent_head = head.to_string();
+        // An earlier fix for this commit may still be unanswered.
+        if watch.sent_head != head {
+            watch.sent.clear();
+            watch.sent_head = head.to_string();
+        }
+        watch.sent.extend(keys.into_iter().map(|key| (key, Fate::Running)));
         true
     }
 
@@ -116,15 +132,32 @@ impl Store {
             return;
         };
         for problem in problems {
-            watch.handled.remove(&problem.key(head));
+            let key = problem.key(head);
+            watch.handled.remove(&key);
+            watch.sent.remove(&key);
         }
         for key in repeat_keys(problems) {
             if let Some(count) = watch.repeats.get_mut(&key) {
                 *count = count.saturating_sub(1);
             }
         }
-        watch.sent.clear();
-        watch.sent_head.clear();
+    }
+
+    /// The agent is done with what it was sent.
+    pub fn end(&mut self, url: &str) {
+        self.advance(url, Fate::Running, Fate::Ended);
+    }
+
+    /// The person knows what ended without a push.
+    pub fn tell(&mut self, url: &str) {
+        self.advance(url, Fate::Ended, Fate::Told);
+    }
+
+    fn advance(&mut self, url: &str, from: Fate, to: Fate) {
+        let sent = self.pulls.get_mut(url).into_iter().flat_map(|watch| watch.sent.values_mut());
+        for fate in sent.filter(|fate| **fate == from) {
+            *fate = to;
+        }
     }
 }
 
@@ -138,10 +171,14 @@ impl Watch {
             .unwrap_or_default()
     }
 
-    /// The last fix is for the commit that is still the newest, and this was
-    /// part of it.
-    fn unanswered(&self, problem: &Problem, head: &str) -> bool {
-        self.sent_head == head && self.sent.contains(&problem.key(head))
+    /// How far a fix for this got, while no push has answered it.
+    fn unanswered(&self, problem: &Problem, head: &str) -> Option<Fate> {
+        self.sent.get(&problem.key(head)).copied().filter(|_| self.sent_head == head)
+    }
+
+    /// What became of the problems that are still there without a push.
+    pub fn fates<'a>(&'a self, now: &'a Snapshot) -> impl Iterator<Item = Fate> + 'a {
+        now.problems.iter().filter_map(|problem| self.unanswered(problem, &now.head))
     }
 }
 
@@ -366,7 +403,7 @@ pub fn next(watch: &Watch, now: &Snapshot, settled: Settled) -> Step {
     if !fresh.is_empty() {
         return Step::Fix(fresh);
     }
-    if now.problems.iter().any(|problem| watch.unanswered(problem, &now.head)) {
+    if watch.fates(now).next().is_some() {
         return Step::NoPush;
     }
     if now.pending {
@@ -723,6 +760,30 @@ mod tests {
             next(&store.pulls["u"], &at("two", false, &[comment("c1")]), SETTLED),
             Step::Clean
         );
+    }
+
+    #[test]
+    fn a_later_fix_does_not_hide_an_unanswered_one() {
+        let mut store = Store::default();
+        store.pulls.insert("u".into(), watch());
+        let both = at("one", false, &[comment("a"), comment("b")]);
+        let fates = |store: &Store, now: &Snapshot| store.pulls["u"].fates(now).collect::<Vec<_>>();
+        assert!(store.claim("u", "one", &[comment("a")]));
+        store.end("u");
+        store.tell("u");
+        assert!(store.claim("u", "one", &[comment("b")]));
+        assert_eq!(fates(&store, &both), [Fate::Told, Fate::Running]);
+        // The reviewer resolves the second: the first still has no push.
+        let first = at("one", false, &[comment("a")]);
+        assert_eq!(next(&store.pulls["u"], &first, SETTLED), Step::NoPush);
+        // One that was never sent takes only itself back.
+        store.give_back("u", "one", &[comment("b")]);
+        assert_eq!(fates(&store, &both), [Fate::Told]);
+        assert!(matches!(next(&store.pulls["u"], &both, SETTLED), Step::Fix(found) if found == [comment("b")]));
+        // A push answers them, and the next fix starts a new record.
+        assert_eq!(next(&store.pulls["u"], &at("two", false, &[comment("a")]), SETTLED), Step::Clean);
+        assert!(store.claim("u", "two", &[comment("b")]));
+        assert_eq!(store.pulls["u"].sent.len(), 1);
     }
 
     #[test]
