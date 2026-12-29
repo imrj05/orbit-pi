@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows, if turning the input method back on for a text field fails, Orbit now tries again instead of leaving the field typing English only. Input-method and clipboard problems are also written to `.orbit-pi\input.log` in your user folder, without anything you type or paste, so they can go in a bug report (#280).
 - With the sandbox on, `cd <project folder> && git push` leaves it without a question, as `git push` alone already did. Agents often write it that way, and a subagent's push was blocked because it has nobody to ask.
 - Logs of failed jobs on the Git page leave out GitHub's clean-up after the error and no longer show raw color codes.
 - The Linux bundle's desktop entry now sets `StartupWMClass=dev.orbit.pi`, so GNOME and KDE can match the running window to the launcher icon instead of showing a separate generic icon.
