@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.35] - 2026-12-30
+
 ### Added
 
 - **Conversation width** in Settings → Appearance: **Centered** keeps messages and the message box in a 960px column in the middle of the window, so lines stay short on a wide monitor. **Fill the panel** is the default and works as before (#273).
@@ -4156,7 +4158,7 @@ not asked on every turn.
 - In-transcript find (⌘F) and a full-window image lightbox.
 - Native macOS app bundle, Developer-ID signed and notarizable.
 
-[Unreleased]: https://github.com/imrj05/orbit-pi/compare/v0.2.34...HEAD
+[Unreleased]: https://github.com/imrj05/orbit-pi/compare/v0.2.35...HEAD
 [0.0.1]: https://github.com/imrj05/orbit/releases/tag/v0.0.1
 [0.0.2]: https://github.com/imrj05/orbit/releases/tag/v0.0.2
 [0.0.3]: https://github.com/imrj05/orbit/releases/tag/v0.0.3
@@ -4211,3 +4213,4 @@ not asked on every turn.
 [0.2.32]: https://github.com/imrj05/orbit/releases/tag/v0.2.32
 [0.2.33]: https://github.com/imrj05/orbit/releases/tag/v0.2.33
 [0.2.34]: https://github.com/imrj05/orbit-pi/releases/tag/v0.2.34
+[0.2.35]: https://github.com/imrj05/orbit-pi/releases/tag/v0.2.35
